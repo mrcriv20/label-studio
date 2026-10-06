@@ -40,6 +40,7 @@ export interface TillieConfig {
   baseUrl: string
   mongoUri: string
   mongoDb: string
+  mongoDnsServers?: string
   subscribedCategories: Array<{ id: string; name: string }>
   includedProductIds: string[]
   excludedProductIds: string[]
@@ -95,7 +96,7 @@ export interface PrinterInfo {
 export interface FontAsset {
   id: string
   family: string
-  source: 'bundled' | 'local' | 'upload' | 'google'
+  source: 'bundled' | 'system' | 'local' | 'upload' | 'google'
   dataUri: string
 }
 
