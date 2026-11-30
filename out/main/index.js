@@ -1265,7 +1265,7 @@ function designBarcodeOptions(value, showText, colorHex) {
 function paintSVG(resolved, ctx) {
   const parts = [];
   let clipCounter = 0;
-  const labelClipId = resolved.shape === "rectangle" ? "" : "design-label-shape";
+  const labelClipId = resolved.shape === "rectangle" ? "" : `${ctx.idPrefix ?? ""}design-label-shape`;
   parts.push(labelShapeElement(resolved.width, resolved.height, resolved.shape, resolved.background || "#ffffff"));
   if (labelClipId) parts.push(`<g clip-path="url(#${labelClipId})">`);
   for (const primitive of resolved.primitives) {
@@ -1306,7 +1306,7 @@ function paintSVG(resolved, ctx) {
         const needsClip = primitive.fit === "cover";
         let element = `<image x="${n(rect.x)}" y="${n(rect.y)}" width="${n(rect.w)}" height="${n(rect.h)}" preserveAspectRatio="none" href="${href}" xlink:href="${href}"${opacityAttr(primitive.opacity)}/>`;
         if (needsClip) {
-          const clipId = `design-clip-${clipCounter++}`;
+          const clipId = `${ctx.idPrefix ?? ""}design-clip-${clipCounter++}`;
           element = `<clipPath id="${clipId}"><rect x="${n(frame.x)}" y="${n(frame.y)}" width="${n(frame.w)}" height="${n(frame.h)}"/></clipPath><g clip-path="url(#${clipId})">${element}</g>`;
         }
         parts.push(element);

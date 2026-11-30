@@ -69,6 +69,7 @@ export default function App(): JSX.Element {
     if (next === 'editor') {
       setEditingProduct(null)
     }
+    if (next === 'designer') setDesignerTarget(null)
     if (next !== 'sheet') setSheetReturnProduct(null)
     setScreen(next)
   }

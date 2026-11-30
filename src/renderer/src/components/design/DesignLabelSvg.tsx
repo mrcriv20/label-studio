@@ -1,6 +1,6 @@
 // Renderer-side painter for design templates. Resolves the layout with the
 // exact same shared code the PDF exporter uses, then paints it as SVG.
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useId, useMemo, useState } from 'react'
 import type { Product, DesignTemplate } from '../../types'
 import type { ResolvedBarcode, ResolvedImage } from '../../../../shared/design/types'
 import type { TextMeasurer } from '../../../../shared/design/metrics'
@@ -55,12 +55,13 @@ const barcodeUriCache = new Map<string, string>()
 let toCanvasImpl: typeof import('bwip-js/browser').toCanvas | null = null
 
 export function useBarcodeRenderer(enabled: boolean): boolean {
-  const [ready, setReady] = useState(() => !enabled || Boolean(toCanvasImpl))
+  const [ready, setReady] = useState(() => Boolean(toCanvasImpl))
   useEffect(() => {
+    if (!enabled) return
     let alive = true
-    if (!enabled || toCanvasImpl) {
+    if (toCanvasImpl) {
       setReady(true)
-      return () => { alive = false }
+      return
     }
     import('bwip-js/browser').then((module) => {
       toCanvasImpl = module.toCanvas
@@ -68,7 +69,7 @@ export function useBarcodeRenderer(enabled: boolean): boolean {
     })
     return () => { alive = false }
   }, [enabled])
-  return ready
+  return !enabled || ready
 }
 
 function barcodeDataUri(barcode: ResolvedBarcode): string | null {
@@ -200,9 +201,11 @@ export function paintDesignSVG(
   product: Partial<Product>,
   measurer: TextMeasurer,
   images: Record<string, ImageInfo>,
+  idPrefix?: string,
 ): string {
   const resolved = resolveLayout(design, product, measurer)
   return paintSVG(resolved, {
+    idPrefix,
     fontFamily: (fontId) => fontFamilyFor(fontId),
     imageHref: (image) => lookupImage(images, image)?.uri ?? null,
     imageSize: (image) => {
@@ -229,6 +232,7 @@ export default function DesignLabelSvg({
   scale = 1,
   framed = true,
 }: Props): JSX.Element {
+  const previewId = useId()
   const measurer = useTextMeasurer()
   const images = useDesignImages(design, logoDataUri, product.designImageOverrides)
   const hasBarcode = useMemo(() => design.elements.some((element) => element.type === 'barcode'), [design])
@@ -236,12 +240,13 @@ export default function DesignLabelSvg({
 
   const svg = useMemo(() => {
     if (!measurer || !barcodeReady) return ''
-    return paintDesignSVG(design, product, measurer, images)
-  }, [design, product, measurer, images, barcodeReady])
+    return paintDesignSVG(design, product, measurer, images, `preview-${previewId}-`)
+  }, [design, product, measurer, images, barcodeReady, previewId])
 
   return (
-    <div
+    <span
       style={{
+        display: 'block',
         position: 'relative',
         width: '100%',
         aspectRatio: `${design.canvas.width} / ${design.canvas.height}`,

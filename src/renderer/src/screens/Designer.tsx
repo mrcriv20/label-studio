@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react'
 import {
   ArrowDown,
+  ArrowLeft,
   ArrowUp,
   Barcode,
   Copy,
@@ -45,6 +46,7 @@ import {
   invalidateDesignFonts,
 } from '../components/design/DesignLabelSvg'
 import { installFonts } from '../lib/fonts'
+import DesignGallery from '../components/design/DesignGallery'
 
 // ── Constants ────────────────────────────────────────────────────────────────
 
@@ -195,7 +197,11 @@ interface Props {
 }
 
 export default function Designer({ initialDesignId, onDirtyChange }: Props): JSX.Element {
-  const [designs, setDesigns] = useState<Array<{ id: string; name: string }>>([])
+  const [designs, setDesigns] = useState<DesignTemplate[]>([])
+  const [loadingDesigns, setLoadingDesigns] = useState(true)
+  const [listError, setListError] = useState('')
+  const [loadAttempt, setLoadAttempt] = useState(0)
+  const [pending, setPending] = useState(false)
   const [design, setDesign] = useState<DesignTemplate | null>(null)
   const [selectedId, setSelectedId] = useState<string | null>(null)
   const [selectedIds, setSelectedIds] = useState<Set<string>>(() => new Set())
@@ -331,32 +337,22 @@ export default function Designer({ initialDesignId, onDirtyChange }: Props): JSX
 
   // ── Loading ────────────────────────────────────────────────────────────────
 
-  const refreshDesignList = useCallback(async (): Promise<Array<{ id: string; name: string }>> => {
-    const result = await window.api.design.list()
-    const list = result.ok ? result.data.map(({ id, name }) => ({ id, name })) : []
-    setDesigns(list)
-    return list
-  }, [])
-
-  const openDesign = useCallback((doc: DesignTemplate): void => {
+  const openDesign = useCallback((doc: DesignTemplate | null): void => {
     pastRef.current = []
     futureRef.current = []
     setDesign(doc)
     setSelectedId(null)
     setSelectedIds(new Set())
+    setLayersOpen(false)
+    setInspectorOpen(false)
+    setSavedFlash(false)
     setDirty(false)
     setError('')
   }, [])
 
-  const loadDesign = useCallback(
-    async (id: string): Promise<void> => {
-      if (!confirmDiscard()) return
-      const result = await window.api.design.get(id)
-      if (result.ok) openDesign(result.data)
-      else setError(result.error)
-    },
-    [confirmDiscard, openDesign],
-  )
+  const updateDesignList = useCallback((doc: DesignTemplate): void => {
+    setDesigns((current) => [...current.filter((item) => item.id !== doc.id), doc])
+  }, [])
 
   useEffect(() => {
     window.api.font.list().then((result) => {
@@ -390,19 +386,27 @@ export default function Designer({ initialDesignId, onDirtyChange }: Props): JSX
 
   useEffect(() => {
     let alive = true
-    refreshDesignList().then((list) => {
+    setLoadingDesigns(true)
+    setListError('')
+    window.api.design.list().then((result) => {
       if (!alive) return
-      const target = initialDesignId && list.some((d) => d.id === initialDesignId)
-        ? initialDesignId
-        : list[0]?.id
-      if (target) loadDesign(target)
-      else openDesign(newDesign())
+      setLoadingDesigns(false)
+      if (!result.ok) {
+        setListError(result.error)
+        return
+      }
+      setDesigns(result.data)
+      const target = result.data.find((item) => item.id === initialDesignId)
+      if (target) openDesign(target)
+    }).catch((err: unknown) => {
+      if (!alive) return
+      setLoadingDesigns(false)
+      setListError(String(err))
     })
     return () => {
       alive = false
     }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [initialDesignId])
+  }, [initialDesignId, loadAttempt, openDesign])
 
   // ── History / mutation ─────────────────────────────────────────────────────
 
@@ -603,8 +607,9 @@ export default function Designer({ initialDesignId, onDirtyChange }: Props): JSX
   // ── Save / manage designs ──────────────────────────────────────────────────
 
   const saveDesign = useCallback(async (): Promise<void> => {
-    if (!design) return
-    const result = await window.api.design.save(design)
+    if (!design || pending) return
+    setPending(true)
+    const result = await window.api.design.save(design).finally(() => setPending(false))
     if (!result.ok) {
       setError(result.error)
       return
@@ -614,8 +619,8 @@ export default function Designer({ initialDesignId, onDirtyChange }: Props): JSX
     setError('')
     setSavedFlash(true)
     setTimeout(() => setSavedFlash(false), 1400)
-    refreshDesignList()
-  }, [design, refreshDesignList])
+    updateDesignList(result.data)
+  }, [design, pending, updateDesignList])
 
   const exportDesign = useCallback(async (): Promise<void> => {
     if (!design) return
@@ -625,25 +630,30 @@ export default function Designer({ initialDesignId, onDirtyChange }: Props): JSX
   }, [design])
 
   const importDesign = useCallback(async (): Promise<void> => {
-    if (!confirmDiscard()) return
-    const result = await window.api.design.importFile()
+    if (pending || !confirmDiscard()) return
+    setPending(true)
+    const result = await window.api.design.importFile().finally(() => setPending(false))
     if (!result.ok) {
       setError(result.error)
       return
     }
     if (!result.data) return
-    await refreshDesignList()
+    updateDesignList(result.data)
     openDesign(result.data)
-  }, [confirmDiscard, refreshDesignList, openDesign])
+  }, [confirmDiscard, pending, updateDesignList, openDesign])
 
   const deleteDesign = useCallback(async (): Promise<void> => {
-    if (!design) return
+    if (!design || pending) return
     if (!window.confirm(`Delete the design "${design.name}"? Products using it will fall back to the default template.`)) return
-    await window.api.design.delete(design.id)
-    const list = await refreshDesignList()
-    if (list.length) loadDesign(list[0].id)
-    else openDesign(newDesign())
-  }, [design, refreshDesignList, loadDesign, openDesign])
+    setPending(true)
+    const result = await window.api.design.delete(design.id).finally(() => setPending(false))
+    if (!result.ok) {
+      setError(result.error)
+      return
+    }
+    setDesigns((current) => current.filter((item) => item.id !== design.id))
+    openDesign(null)
+  }, [design, pending, openDesign])
 
   // ── Canvas gestures ────────────────────────────────────────────────────────
 
@@ -784,6 +794,7 @@ export default function Designer({ initialDesignId, onDirtyChange }: Props): JSX
   // ── Keyboard shortcuts ─────────────────────────────────────────────────────
 
   useEffect(() => {
+    if (!design) return
     const onKeyDown = (event: KeyboardEvent): void => {
       const target = event.target as HTMLElement | null
       const inField =
@@ -830,7 +841,7 @@ export default function Designer({ initialDesignId, onDirtyChange }: Props): JSX
     }
     window.addEventListener('keydown', onKeyDown)
     return () => window.removeEventListener('keydown', onKeyDown)
-  }, [selectedId, selectedIds, undo, redo, saveDesign, duplicateElement, commit, selectOnly])
+  }, [design, selectedId, selectedIds, undo, redo, saveDesign, duplicateElement, commit, selectOnly])
 
   // ── Painted canvas ─────────────────────────────────────────────────────────
 
@@ -840,7 +851,20 @@ export default function Designer({ initialDesignId, onDirtyChange }: Props): JSX
   }, [design, sampleProduct, measurer, images, barcodeReady])
 
   if (!design) {
-    return <div style={{ padding: 40, color: 'var(--color-text-muted)' }}>Loading designer…</div>
+    return (
+      <DesignGallery
+        designs={designs}
+        sampleProduct={SAMPLE_PRODUCT}
+        loading={loadingDesigns}
+        listError={listError}
+        actionError={error}
+        pending={pending}
+        onRetry={() => setLoadAttempt((attempt) => attempt + 1)}
+        onOpen={openDesign}
+        onNew={() => openDesign(newDesign())}
+        onImport={importDesign}
+      />
+    )
   }
 
   const canvasW = design.canvas.width * zoom
@@ -862,27 +886,10 @@ export default function Designer({ initialDesignId, onDirtyChange }: Props): JSX
           flexWrap: 'wrap',
         }}
       >
-        <select
-          id="designer-design-selector"
-          aria-label="Open a saved label design"
-          className="input"
-          style={{ width: 210 }}
-          value={designs.some((d) => d.id === design.id) ? design.id : '__new__'}
-          onChange={(e) => {
-            if (e.target.value === '__new__') {
-              if (confirmDiscard()) openDesign(newDesign())
-            }
-            else loadDesign(e.target.value)
-          }}
-        >
-          {!designs.some((d) => d.id === design.id) && <option value="__new__">Unsaved design</option>}
-          {designs.map((d) => (
-            <option key={d.id} value={d.id}>
-              {d.name}
-            </option>
-          ))}
-        </select>
-        <button className="btn-outline btn-sm" onClick={() => { if (confirmDiscard()) openDesign(newDesign()) }}>
+        <button className="btn-outline btn-sm" disabled={pending} onClick={() => { if (confirmDiscard()) openDesign(null) }}>
+          <ArrowLeft size={13} /> All designs
+        </button>
+        <button className="btn-outline btn-sm" disabled={pending} onClick={() => { if (confirmDiscard()) openDesign(newDesign()) }}>
           <Plus size={12} /> New
         </button>
         <input
@@ -948,12 +955,12 @@ export default function Designer({ initialDesignId, onDirtyChange }: Props): JSX
         <details className="row-actions-menu">
           <summary className="btn btn-icon" aria-label="More design actions" title="More design actions"><MoreHorizontal size={14} /></summary>
           <div className="row-actions-popover">
-            <button title="Import a design exported from Tillie Print" onClick={importDesign}><Upload size={13} /> Import design</button>
+            <button title="Import a design exported from Tillie Print" disabled={pending} onClick={importDesign}><Upload size={13} /> Import design</button>
             <button title="Export this design to share with another Tillie Print installation" onClick={exportDesign}><Download size={13} /> Export design</button>
-            <button className="danger" onClick={deleteDesign}><Trash2 size={13} /> Delete design</button>
+            <button className="danger" disabled={pending} onClick={deleteDesign}><Trash2 size={13} /> Delete design</button>
           </div>
         </details>
-        <button className="btn-primary btn-sm" onClick={saveDesign}>
+        <button className="btn-primary btn-sm" disabled={pending} onClick={saveDesign}>
           <Save size={12} /> {savedFlash ? 'Saved' : 'Save Template'}
         </button>
       </div>
