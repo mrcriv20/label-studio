@@ -1183,3 +1183,159 @@ canvas.barcode-canvas {
   width: 100%;
   height: 100%;
 }
+
+.design-gallery {
+  padding: clamp(16px, 3vw, 32px);
+}
+
+.design-gallery-header {
+  display: flex;
+  align-items: start;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 16px;
+  margin-bottom: 24px;
+}
+
+.design-gallery-header h1 {
+  margin: 0;
+  font-size: 26px;
+  font-weight: 700;
+  color: var(--color-workbench-navy);
+}
+
+.design-gallery-header p {
+  margin: 4px 0 0;
+}
+
+.design-gallery-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.design-gallery-search {
+  position: relative;
+  display: block;
+  width: min(100%, 320px);
+  margin-bottom: 16px;
+}
+
+.design-gallery-search svg {
+  position: absolute;
+  left: 12px;
+  top: 50%;
+  transform: translateY(-50%);
+  color: var(--color-text-secondary);
+  pointer-events: none;
+}
+
+.design-gallery-search .input {
+  width: 100%;
+  padding-left: 37px;
+}
+
+.design-gallery-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 230px), 1fr));
+  gap: 16px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.design-gallery-card {
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+  padding: 0;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-surface);
+  background: var(--color-surface);
+  color: var(--color-text);
+  text-align: left;
+  cursor: pointer;
+}
+
+.design-gallery-card:hover:not(:disabled) {
+  border-color: var(--color-action-blue);
+  box-shadow: 0 4px 14px rgb(26 35 50 / 9%);
+}
+
+.design-gallery-card:focus-visible {
+  outline: 2px solid var(--color-action-blue);
+  outline-offset: 2px;
+}
+
+.design-gallery-card:disabled {
+  cursor: default;
+}
+
+.design-gallery-preview {
+  display: grid;
+  place-items: center;
+  width: 100%;
+  height: 180px;
+  overflow: hidden;
+  padding: 16px;
+  border-bottom: 1px solid var(--color-border);
+  background-color: var(--color-panel);
+  background-image: radial-gradient(var(--color-border-strong) 1px, transparent 1px);
+  background-size: 12px 12px;
+}
+
+.design-gallery-card-body {
+  display: grid;
+  gap: 4px;
+  width: 100%;
+  padding: 14px 16px 16px;
+}
+
+.design-gallery-card-title {
+  display: flex;
+  align-items: start;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 2px;
+  overflow-wrap: anywhere;
+}
+
+.design-gallery-card-title svg {
+  flex-shrink: 0;
+  color: var(--color-text-secondary);
+}
+
+.design-gallery-header p,
+.design-gallery-metadata,
+.design-gallery-state {
+  color: var(--color-text-secondary);
+  font-size: 13px;
+}
+
+.design-gallery-state {
+  display: grid;
+  justify-items: center;
+  gap: 10px;
+  margin: 0;
+  padding: 40px 16px;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-surface);
+  background: var(--color-surface);
+  text-align: center;
+}
+
+.design-gallery-state h2 {
+  color: var(--color-text);
+  font-size: 16px;
+  font-weight: 700;
+}
+
+.design-gallery-error {
+  margin: 0 0 16px;
+  padding: 10px 12px;
+  border-radius: var(--radius-field);
+  background: var(--color-danger-surface);
+  color: var(--color-danger-text);
+}

@@ -1,6 +1,7 @@
 import { app, ipcMain, dialog, shell, BrowserWindow } from 'electron'
 import { join } from 'path'
 import { writeFileSync, unlinkSync, existsSync, readFileSync } from 'fs'
+import { writeFile, rm } from 'fs/promises'
 import { execFile } from 'child_process'
 import { nanoid } from 'nanoid'
 import * as XLSX from 'xlsx'
@@ -611,17 +612,20 @@ export function registerIpcHandlers(): void {
   ipcMain.handle(
     'print:rollLabel',
     async (
-      _e,
+      event,
       product: Product,
       opts: { printerName: string; widthIn: number; heightIn: number; copies: number }
     ) => {
       const tempPath = join(app.getPath('temp'), `roll-label-print-${Date.now()}-${nanoid(8)}.pdf`)
       try {
-        if (!(opts.widthIn > 0) || !(opts.heightIn > 0)) return fail('Label size must be positive numbers.')
+        if (![opts.widthIn, opts.heightIn].every((size) => Number.isFinite(size) && size > 0)) {
+          return fail('Label size must be positive numbers.')
+        }
         const eligibilityError = await renderedEligibilityError([{ product }], 'Roll printing')
         if (eligibilityError) return fail(eligibilityError)
         if (process.platform === 'win32') {
-          return ok(await printRollLabelWindows(product, opts))
+          const parent = BrowserWindow.fromWebContents(event.sender)
+          return ok(await printRollLabelWindowsWithFallback(product, opts, parent))
         }
         const pdfBytes = await buildRollLabelPDF(product, opts.widthIn, opts.heightIn)
         writeFileSync(tempPath, pdfBytes)
@@ -713,9 +717,48 @@ async function printPdfNative(
   return true
 }
 
+async function printRollLabelWindowsWithFallback(
+  product: Product,
+  opts: { printerName: string; widthIn: number; heightIn: number; copies: number },
+  parent: BrowserWindow | null,
+): Promise<boolean> {
+  try {
+    return await printRollLabelWindows(product, opts)
+  } catch (error) {
+    const options = {
+      type: 'warning' as const,
+      title: 'Print to Roll',
+      message: 'Direct printing did not complete.',
+      detail: `${error instanceof Error ? error.message : String(error)}\n\nChoose the roll printer and ${opts.widthIn} × ${opts.heightIn} in. stock in the Windows print dialog, or save a PDF to print at actual size.`,
+      buttons: ['Open Print Dialog', 'Save Roll PDF', 'Cancel'],
+      defaultId: 0,
+      cancelId: 2,
+      noLink: true,
+    }
+    const { response } = await (parent && !parent.isDestroyed()
+      ? dialog.showMessageBox(parent, options)
+      : dialog.showMessageBox(options))
+
+    if (response === 0) return printRollLabelWindows(product, opts, { parent })
+    if (response === 1) {
+      const result = await dialog.showSaveDialog({
+        title: 'Save Roll Label PDF',
+        defaultPath: join(getSettings().exportFolder, `${sanitizeFilename(product.name)}-roll.pdf`),
+        filters: [{ name: 'PDF', extensions: ['pdf'] }],
+      })
+      if (!result.canceled && result.filePath) {
+        await writeFile(result.filePath, await buildRollLabelPDF(product, opts.widthIn, opts.heightIn))
+        await shell.openPath(result.filePath)
+      }
+    }
+    return false
+  }
+}
+
 async function printRollLabelWindows(
   product: Product,
-  opts: { printerName: string; widthIn: number; heightIn: number; copies: number }
+  opts: { printerName: string; widthIn: number; heightIn: number; copies: number },
+  printDialog?: { parent: BrowserWindow | null },
 ): Promise<boolean> {
   const svg = await exportSingleLabelSVG(product)
   const { widthPt: labelW, heightPt: labelH } = svgSizePoints(svg)
@@ -731,6 +774,7 @@ async function printRollLabelWindows(
 <html>
 <head>
   <meta charset="utf-8">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src data:; font-src data:; style-src 'unsafe-inline'">
   <style>
     @page { size: ${opts.widthIn}in ${opts.heightIn}in; margin: 0; }
     * {
@@ -779,8 +823,10 @@ async function printRollLabelWindows(
 </body>
 </html>`
 
+  const htmlPath = join(app.getPath('temp'), `roll-label-print-${nanoid()}.html`)
   const win = new BrowserWindow({
     show: false,
+    parent: printDialog?.parent && !printDialog.parent.isDestroyed() ? printDialog.parent : undefined,
     webPreferences: {
       sandbox: true,
       nodeIntegration: false,
@@ -789,34 +835,40 @@ async function printRollLabelWindows(
   })
 
   try {
-    await win.loadURL(`data:text/html;charset=utf-8,${encodeURIComponent(html)}`)
+    // Embedded images and fonts can make the print document too large for a data URL.
+    await writeFile(htmlPath, html, 'utf8')
+    await win.loadFile(htmlPath)
     await win.webContents.executeJavaScript('document.fonts ? document.fonts.ready.then(() => true) : true')
     await new Promise<void>((resolve) => setTimeout(resolve, 250))
-    await new Promise<void>((resolve, reject) => {
+    return await new Promise<boolean>((resolve, reject) => {
       win.webContents.print(
         {
-          silent: true,
+          silent: !printDialog,
           printBackground: true,
           deviceName: opts.printerName || undefined,
           copies,
           margins: { marginType: 'none' },
           pageRanges: [{ from: 0, to: 0 }],
-          pageSize: {
-            width: Math.round(opts.widthIn * 25400),
-            height: Math.round(opts.heightIn * 25400),
-          },
+          ...(printDialog
+            ? { usePrinterDefaultPageSize: true }
+            : {
+                pageSize: {
+                  width: Math.round(opts.widthIn * 25400),
+                  height: Math.round(opts.heightIn * 25400),
+                },
+              }),
         },
         (success, failureReason) => {
-          if (success) resolve()
+          if (success) resolve(true)
+          else if (printDialog && /^print job cancel+ed\.?$/i.test(failureReason)) resolve(false)
           else reject(new Error(failureReason || 'The print job was not accepted by Windows.'))
         },
       )
     })
   } finally {
-    if (!win.isDestroyed()) win.close()
+    if (!win.isDestroyed()) win.destroy()
+    await rm(htmlPath, { force: true }).catch(() => scheduleTempFileCleanup(htmlPath))
   }
-
-  return true
 }
 
 function svgSizePoints(svg: string): { widthPt: number; heightPt: number } {
