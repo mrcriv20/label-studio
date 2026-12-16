@@ -4,6 +4,7 @@ const path = require("path");
 const utils = require("@electron-toolkit/utils");
 const fs = require("fs");
 const child_process = require("child_process");
+const promises = require("fs/promises");
 const nanoid = require("nanoid");
 const XLSX = require("xlsx");
 const pdfLib = require("pdf-lib");
@@ -3533,14 +3534,17 @@ function registerIpcHandlers() {
   });
   electron.ipcMain.handle(
     "print:rollLabel",
-    async (_e, product, opts) => {
+    async (event, product, opts) => {
       const tempPath = path.join(electron.app.getPath("temp"), `roll-label-print-${Date.now()}-${nanoid.nanoid(8)}.pdf`);
       try {
-        if (!(opts.widthIn > 0) || !(opts.heightIn > 0)) return fail("Label size must be positive numbers.");
+        if (![opts.widthIn, opts.heightIn].every((size) => Number.isFinite(size) && size > 0)) {
+          return fail("Label size must be positive numbers.");
+        }
         const eligibilityError = await renderedEligibilityError([{ product }], "Roll printing");
         if (eligibilityError) return fail(eligibilityError);
         if (process.platform === "win32") {
-          return ok(await printRollLabelWindows(product, opts));
+          const parent = electron.BrowserWindow.fromWebContents(event.sender);
+          return ok(await printRollLabelWindowsWithFallback(product, opts, parent));
         }
         const pdfBytes = await buildRollLabelPDF(product, opts.widthIn, opts.heightIn);
         fs.writeFileSync(tempPath, pdfBytes);
@@ -3630,7 +3634,39 @@ async function printPdfNative(pdfPath, opts) {
   });
   return true;
 }
-async function printRollLabelWindows(product, opts) {
+async function printRollLabelWindowsWithFallback(product, opts, parent) {
+  try {
+    return await printRollLabelWindows(product, opts);
+  } catch (error) {
+    const options = {
+      type: "warning",
+      title: "Print to Roll",
+      message: "Direct printing did not complete.",
+      detail: `${error instanceof Error ? error.message : String(error)}
+
+Choose the roll printer and ${opts.widthIn} × ${opts.heightIn} in. stock in the Windows print dialog, or save a PDF to print at actual size.`,
+      buttons: ["Open Print Dialog", "Save Roll PDF", "Cancel"],
+      defaultId: 0,
+      cancelId: 2,
+      noLink: true
+    };
+    const { response } = await (parent && !parent.isDestroyed() ? electron.dialog.showMessageBox(parent, options) : electron.dialog.showMessageBox(options));
+    if (response === 0) return printRollLabelWindows(product, opts, { parent });
+    if (response === 1) {
+      const result = await electron.dialog.showSaveDialog({
+        title: "Save Roll Label PDF",
+        defaultPath: path.join(getSettings().exportFolder, `${sanitizeFilename(product.name)}-roll.pdf`),
+        filters: [{ name: "PDF", extensions: ["pdf"] }]
+      });
+      if (!result.canceled && result.filePath) {
+        await promises.writeFile(result.filePath, await buildRollLabelPDF(product, opts.widthIn, opts.heightIn));
+        await electron.shell.openPath(result.filePath);
+      }
+    }
+    return false;
+  }
+}
+async function printRollLabelWindows(product, opts, printDialog) {
   const svg = await exportSingleLabelSVG(product);
   const { widthPt: labelW, heightPt: labelH } = svgSizePoints(svg);
   const pageW = opts.widthIn * 72;
@@ -3644,6 +3680,7 @@ async function printRollLabelWindows(product, opts) {
 <html>
 <head>
   <meta charset="utf-8">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src data:; font-src data:; style-src 'unsafe-inline'">
   <style>
     @page { size: ${opts.widthIn}in ${opts.heightIn}in; margin: 0; }
     * {
@@ -3691,8 +3728,10 @@ async function printRollLabelWindows(product, opts) {
   <div class="page"><div class="label">${svg}</div></div>
 </body>
 </html>`;
+  const htmlPath = path.join(electron.app.getPath("temp"), `roll-label-print-${nanoid.nanoid()}.html`);
   const win = new electron.BrowserWindow({
     show: false,
+    parent: printDialog?.parent && !printDialog.parent.isDestroyed() ? printDialog.parent : void 0,
     webPreferences: {
       sandbox: true,
       nodeIntegration: false,
@@ -3700,33 +3739,37 @@ async function printRollLabelWindows(product, opts) {
     }
   });
   try {
-    await win.loadURL(`data:text/html;charset=utf-8,${encodeURIComponent(html)}`);
+    await promises.writeFile(htmlPath, html, "utf8");
+    await win.loadFile(htmlPath);
     await win.webContents.executeJavaScript("document.fonts ? document.fonts.ready.then(() => true) : true");
     await new Promise((resolve) => setTimeout(resolve, 250));
-    await new Promise((resolve, reject) => {
+    return await new Promise((resolve, reject) => {
       win.webContents.print(
         {
-          silent: true,
+          silent: !printDialog,
           printBackground: true,
           deviceName: opts.printerName || void 0,
           copies,
           margins: { marginType: "none" },
           pageRanges: [{ from: 0, to: 0 }],
-          pageSize: {
-            width: Math.round(opts.widthIn * 25400),
-            height: Math.round(opts.heightIn * 25400)
+          ...printDialog ? { usePrinterDefaultPageSize: true } : {
+            pageSize: {
+              width: Math.round(opts.widthIn * 25400),
+              height: Math.round(opts.heightIn * 25400)
+            }
           }
         },
         (success, failureReason) => {
-          if (success) resolve();
+          if (success) resolve(true);
+          else if (printDialog && /^print job cancel+ed\.?$/i.test(failureReason)) resolve(false);
           else reject(new Error(failureReason || "The print job was not accepted by Windows."));
         }
       );
     });
   } finally {
-    if (!win.isDestroyed()) win.close();
+    if (!win.isDestroyed()) win.destroy();
+    await promises.rm(htmlPath, { force: true }).catch(() => scheduleTempFileCleanup(htmlPath));
   }
-  return true;
 }
 function svgSizePoints(svg) {
   const viewBox = svg.match(/\bviewBox=["']\s*[-\d.]+\s+[-\d.]+\s+([\d.]+)\s+([\d.]+)\s*["']/i);
