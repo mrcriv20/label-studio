@@ -230,6 +230,8 @@ export interface DesignProductData {
   showBarcode?: boolean
   showCookingInstructions?: boolean
   showProductName?: boolean
+  /** Print the design with every product field empty. */
+  blankDesign?: boolean
   /** Per-label image replacements: design image element id → stored image path. */
   designImageOverrides?: Record<string, string> | null
 }

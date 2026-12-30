@@ -21,6 +21,7 @@ export interface Product {
   showBarcode: boolean
   showCookingInstructions: boolean
   showProductName?: boolean // absent = shown; toggleable only on custom artwork templates
+  blankDesign?: boolean // stand-in for an empty label design (see shared/blankLabels); never saved
   designImageOverrides?: Record<string, string> | null // design image element id → per-label image path
   tillieProductId: string | null // linked Tillie POS product; Tillie owns price/category when set (renames sync both ways)
   tillieSyncedName?: string | null // name as of the last Tillie sync; a differing local name is a rename to push

@@ -56,6 +56,7 @@ function lineIssue(
  * on the Designer canvas instead.
  */
 export function assessProductContentFit(product: Partial<Product>): ContentFitIssue[] {
+  if (product.blankDesign) return []
   const template = getLabelTemplate(product.templateId)
   if (product.templateId?.startsWith('design-') || template.layout === 'logo-only') return []
 

@@ -313,6 +313,7 @@ function wrapText(
 
 /** Authoritative fit check using the same fonts, zones, wrapping, and resolver as output. */
 export async function assessRenderedContentFit(product: Product): Promise<ContentFitIssue[]> {
+  if (product.blankDesign) return []
   const design = isDesignTemplateId(product.templateId) ? getDesign(product.templateId) : null
   if (design) {
     const knownFields = new Set<keyof Product>(['name', 'price', 'category', 'ingredients', 'allergenStatement', 'servingInfo', 'nutritionInfo', 'cookingInstructions', 'customerName'])
@@ -425,7 +426,7 @@ async function drawLabel(
       width: page.getWidth(),
       height: page.getHeight(),
     })
-    drawCustomTemplateFields(page, product, barcodeImage, fonts, text)
+    if (!product.blankDesign) drawCustomTemplateFields(page, product, barcodeImage, fonts, text)
     return
   }
 
@@ -476,6 +477,7 @@ async function drawLabel(
   }
 
   drawRoundRect(page, LABEL_ZONES.contentPanel.x, LABEL_ZONES.contentPanel.y, LABEL_ZONES.contentPanel.w, LABEL_ZONES.contentPanel.h, panel, 10)
+  if (product.blankDesign) return
 
   const name = product.name || 'Product Name'
   const nameSize = name.length > 30 ? 15 : name.length > 18 ? 18 : 22
@@ -563,6 +565,7 @@ function drawInfoLabel(
     hexToRgb('#ffffff'),
     10
   )
+  if (product.blankDesign) return
 
   const name = product.name || 'Product Name'
   const nameSize = 12
@@ -635,7 +638,7 @@ function drawVerticalInfoLabel(
     10
   )
 
-  const name = product.name || 'Product Title'
+  const name = product.blankDesign ? '' : product.name || 'Product Title'
   const nameSize = name.length > 26 ? 17 : name.length > 16 ? 20 : 24
   const nameLines = wrapText(name, fonts.name, nameSize, VERTICAL_INFO_LABEL_ZONES.title.w)
   const titleLineHeight = nameSize * 1.05
@@ -680,6 +683,8 @@ function drawVerticalInfoLabel(
     fonts.bodyBold,
     text
   )
+
+  if (product.blankDesign) return // keep the heading as a fill-in line
 
   const body = product.cookingInstructions || 'Add cooking instructions'
   const bodySize = 8
@@ -985,7 +990,7 @@ function buildFrontSvg(
   const name = product.name || 'Product Name'
   const price = product.price || '$13.99'
   const nameSize = name.length > 30 ? 15 : name.length > 18 ? 18 : 22
-  const nameLines = splitLines(name, nameSize >= 22 ? 14 : nameSize >= 18 ? 18 : 22, 3)
+  const nameLines = product.blankDesign ? [] : splitLines(name, nameSize >= 22 ? 14 : nameSize >= 18 ? 18 : 22, 3)
   const lineHeight = nameSize * 1.08
   const nameStartY = svgYFromBottom(LABEL_ZONES.name.y + LABEL_ZONES.name.h - nameSize, 0, template.height)
   const priceY = svgYFromBottom(LABEL_ZONES.price.y, 0, template.height)
@@ -1005,7 +1010,7 @@ function buildFrontSvg(
   <image x="${LABEL_ZONES.topImage.x}" y="${imageY}" width="${LABEL_ZONES.topImage.w}" height="${LABEL_ZONES.topImage.h}" xlink:href="${topImageUri}" preserveAspectRatio="xMidYMid meet"/>
   <rect x="${LABEL_ZONES.contentPanel.x}" y="${contentY}" width="${LABEL_ZONES.contentPanel.w}" height="${LABEL_ZONES.contentPanel.h}" rx="10" fill="${template.panelColor}"/>`}
   ${nameEls}
-  ${product.showPrice ? `<text x="${LABEL_ZONES.price.x + LABEL_ZONES.price.w / 2}" y="${priceY}" text-anchor="middle" font-family="'Genty Demo',Georgia,serif" font-size="${price.length > 10 ? 22 : 28}" fill="${template.textColor}">${xml(price)}</text>` : ''}
+  ${product.showPrice && !product.blankDesign ? `<text x="${LABEL_ZONES.price.x + LABEL_ZONES.price.w / 2}" y="${priceY}" text-anchor="middle" font-family="'Genty Demo',Georgia,serif" font-size="${price.length > 10 ? 22 : 28}" fill="${template.textColor}">${xml(price)}</text>` : ''}
   ${product.showBarcode && barcodeUri ? `<image x="${LABEL_ZONES.barcode.x}" y="${barcodeY}" width="${LABEL_ZONES.barcode.w}" height="${LABEL_ZONES.barcode.h}" xlink:href="${barcodeUri}"/>` : ''}
 </svg>`
 }
@@ -1021,7 +1026,7 @@ function buildInfoSvg(
   const name = product.name || 'Product Name'
   const price = product.price || '$8.99'
   const nameSize = 12
-  const nameLines = splitLines(name, 18, 2)
+  const nameLines = product.blankDesign ? [] : splitLines(name, 18, 2)
   const lineHeight = nameSize * 1.08
   const nameStartY = svgYFromBottom(INFO_LABEL_ZONES.leftName.y + INFO_LABEL_ZONES.leftName.h - nameSize, 0, template.height)
   const priceY = svgYFromBottom(INFO_LABEL_ZONES.leftPrice.y, 0, template.height)
@@ -1048,7 +1053,7 @@ function buildInfoSvg(
   <image x="${INFO_LABEL_ZONES.topImage.x}" y="${imageY}" width="${INFO_LABEL_ZONES.topImage.w}" height="${INFO_LABEL_ZONES.topImage.h}" xlink:href="${topImageUri}" preserveAspectRatio="xMidYMid meet"/>
   <rect x="${INFO_LABEL_ZONES.infoPanel.x}" y="${panelY}" width="${INFO_LABEL_ZONES.infoPanel.w}" height="${INFO_LABEL_ZONES.infoPanel.h}" rx="10" fill="${template.infoPanelColor ?? '#ffffff'}"/>
   ${nameEls}
-  ${product.showPrice ? `<text x="${INFO_LABEL_ZONES.leftPrice.x + INFO_LABEL_ZONES.leftPrice.w / 2}" y="${priceY}" text-anchor="middle" font-family="'Genty Demo',Georgia,serif" font-size="12" fill="${template.textColor}">${xml(price)}</text>` : ''}
+  ${product.showPrice && !product.blankDesign ? `<text x="${INFO_LABEL_ZONES.leftPrice.x + INFO_LABEL_ZONES.leftPrice.w / 2}" y="${priceY}" text-anchor="middle" font-family="'Genty Demo',Georgia,serif" font-size="12" fill="${template.textColor}">${xml(price)}</text>` : ''}
   ${infoBlock}
   ${product.showBarcode && barcodeUri ? `<image x="${INFO_LABEL_ZONES.barcode.x}" y="${barcodeY}" width="${INFO_LABEL_ZONES.barcode.w}" height="${INFO_LABEL_ZONES.barcode.h}" xlink:href="${barcodeUri}"/>` : ''}
 </svg>`
@@ -1063,7 +1068,7 @@ function buildVerticalInfoSvg(
   const labelBackground = resolveLabelBackground(product, template.shellColor)
   const name = product.name || 'Product Title'
   const nameSize = name.length > 26 ? 17 : name.length > 16 ? 20 : 24
-  const nameLines = splitLines(name, nameSize >= 24 ? 13 : nameSize >= 20 ? 16 : 19, 3)
+  const nameLines = product.blankDesign ? [] : splitLines(name, nameSize >= 24 ? 13 : nameSize >= 20 ? 16 : 19, 3)
   const titleLineHeight = nameSize * 1.05
   const titleStartY = svgYFromBottom(VERTICAL_INFO_LABEL_ZONES.title.y + VERTICAL_INFO_LABEL_ZONES.title.h - nameSize, 0, template.height)
   const panelY = svgYFromBottom(VERTICAL_INFO_LABEL_ZONES.contentPanel.y, VERTICAL_INFO_LABEL_ZONES.contentPanel.h, template.height)
@@ -1078,7 +1083,7 @@ function buildVerticalInfoSvg(
   const nameEls = nameLines.map((line, index) =>
     `<text x="${VERTICAL_INFO_LABEL_ZONES.title.x + VERTICAL_INFO_LABEL_ZONES.title.w / 2}" y="${titleStartY + index * titleLineHeight}" text-anchor="middle" font-family="Lora,Georgia,serif" font-weight="700" font-size="${nameSize}" fill="${template.textColor}">${xml(line)}</text>`
   ).join('\n  ')
-  const cookingLines = product.showCookingInstructions === false
+  const cookingLines = product.showCookingInstructions === false || product.blankDesign
     ? []
     : splitLines(product.cookingInstructions || 'Add cooking instructions', 28, 4)
   const cookingEls = cookingLines.map((line, index) =>

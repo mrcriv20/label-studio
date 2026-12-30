@@ -30,7 +30,7 @@ const steps = [
   {
     number: '03',
     title: 'Build a print sheet',
-    description: 'Open Print Sheet, then fill the sheet with one product or assign a different product to each of the eight slots.',
+    description: 'Open Print Sheet, then fill the sheet with one label or assign a different one to each of the eight slots. Choose a blank label design to print it without product details.',
     Icon: Layers,
   },
   {

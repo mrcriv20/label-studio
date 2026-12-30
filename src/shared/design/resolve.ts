@@ -28,9 +28,11 @@ export interface DesignTextFitIssue {
 
 export function resolveLayout(
   design: DesignTemplate,
-  product: DesignProductData,
+  productData: DesignProductData,
   measurer: TextMeasurer,
 ): ResolvedDesign {
+  // A blank label keeps static text and artwork; every {field} resolves to nothing.
+  const product: DesignProductData = productData.blankDesign ? {} : productData
   const primitives: ResolvedPrimitive[] = []
   for (const element of design.elements) {
     if (!isVisible(element, product)) continue

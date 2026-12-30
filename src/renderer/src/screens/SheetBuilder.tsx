@@ -12,6 +12,7 @@ import {
   toInches,
 } from '../../../shared/sheetLayout'
 import { assessProductContentFit, outputEligibilityError } from '../../../shared/contentFit'
+import { blankLabel } from '../../../shared/blankLabels'
 import { confirmUsingSavedTillieData } from '../lib/tillieFreshness'
 
 interface SlotAssignment {
@@ -68,6 +69,7 @@ export default function SheetBuilder({ initialProducts, onBack, backLabel = 'Pro
     Array.from({ length: PLS_780.labelsPerSheet }, () => ({ product: null }))
   )
   const [allProducts, setAllProducts] = useState<Product[]>([])
+  const [blankLabels, setBlankLabels] = useState<Product[]>([])
   const [settings, setSettings] = useState<AppSettings | null>(null)
   const [cachedCalibration, setCachedCalibration] = useState<{ x: string; y: string; savedAt: string } | null>(null)
   const [calibrationSource, setCalibrationSource] = useState<CalibrationSource>('loading')
@@ -155,7 +157,10 @@ export default function SheetBuilder({ initialProducts, onBack, backLabel = 'Pro
   }, [reviewOpen])
 
   useEffect(() => {
-    window.api.product.list().then((r) => {
+    Promise.all([window.api.product.list(), window.api.file.listTemplates()]).then(([r, templates]) => {
+      const blanks = templates.ok ? templates.data.map(blankLabel) : []
+      setBlankLabels(blanks)
+      if (!templates.ok) setPrintError(`Blank label designs could not be loaded: ${templates.error}`)
       if (r.ok) {
         setAllProducts(r.data)
         try {
@@ -175,7 +180,7 @@ export default function SheetBuilder({ initialProducts, onBack, backLabel = 'Pro
             const storedDraft = JSON.parse(localStorage.getItem(SHEET_DRAFT_KEY) || 'null') as unknown
             if (isSheetDraft(storedDraft)) {
               const draft = storedDraft
-              const byId = new Map(r.data.map((product) => [product.id, product]))
+              const byId = new Map([...blanks, ...r.data].map((product) => [product.id, product]))
               const restored = Array.from({ length: PLS_780.labelsPerSheet }, (_, index) => ({ product: draft.slotIds[index] ? byId.get(draft.slotIds[index] as string) ?? null : null }))
               const missingSlots = draft.slotIds.flatMap((id, index) => id && !byId.has(id) ? [index + 1] : [])
               setSlots(restored)
@@ -196,8 +201,8 @@ export default function SheetBuilder({ initialProducts, onBack, backLabel = 'Pro
               setDraftSavedAt(Number.isNaN(savedAt.getTime()) ? null : savedAt)
               if (missingSlots.length) {
                 setDraftStatus('warning')
-                setDraftMessage(`Draft restored, but unavailable products left slot${missingSlots.length === 1 ? '' : 's'} ${missingSlots.join(', ')} empty.`)
-                setDraftRestoreWarning(`Some products in the saved draft are no longer available. Physical slot${missingSlots.length === 1 ? '' : 's'} ${missingSlots.join(', ')} remain empty; review them before output.`)
+                setDraftMessage(`Draft restored, but unavailable labels left slot${missingSlots.length === 1 ? '' : 's'} ${missingSlots.join(', ')} empty.`)
+                setDraftRestoreWarning(`Some labels in the saved draft are no longer available. Physical slot${missingSlots.length === 1 ? '' : 's'} ${missingSlots.join(', ')} remain empty; review them before output.`)
               } else {
                 setDraftStatus('restored')
                 setDraftMessage('Automatic draft restored with all eight slot positions preserved.')
@@ -308,6 +313,11 @@ export default function SheetBuilder({ initialProducts, onBack, backLabel = 'Pro
     }
   }
 
+  function findLabel(id: string | null): Product | null {
+    if (!id) return null
+    return blankLabels.find((label) => label.id === id) ?? allProducts.find((product) => product.id === id) ?? null
+  }
+
   function setSlotProduct(slotIndex: number, product: Product | null): void {
     setSlots((prev) => {
       const next = [...prev]
@@ -318,7 +328,7 @@ export default function SheetBuilder({ initialProducts, onBack, backLabel = 'Pro
 
   async function handleExport(): Promise<void> {
     const outputSlots = buildDisplaySlots()
-    if (!outputSlots.some(Boolean)) { setPrintError('Assign at least one product before exporting a sheet.'); return }
+    if (!outputSlots.some(Boolean)) { setPrintError('Assign at least one label before exporting a sheet.'); return }
     if (!calibrationKnown) { setPrintError('Calibration settings are unavailable. Retry settings before exporting.'); return }
     if (preflightStatus !== 'checked') { setPrintError(preflightStatus === 'checking' ? 'Wait for rendered-output verification to finish.' : 'Retry rendered-output verification before exporting.'); return }
     const eligibilityError = outputEligibilityError(outputSlots.flatMap((product, index) => product ? [{ product, slot: index + 1 }] : []), 'Sheet PDF export')
@@ -343,7 +353,7 @@ export default function SheetBuilder({ initialProducts, onBack, backLabel = 'Pro
 
   async function handlePrintDirect(kind: 'final' | 'test' = 'final'): Promise<void> {
     const outputSlots = buildDisplaySlots()
-    if (!outputSlots.some(Boolean)) { setPrintError('Assign at least one product before printing a sheet.'); return }
+    if (!outputSlots.some(Boolean)) { setPrintError('Assign at least one label before printing a sheet.'); return }
     if (!calibrationKnown) { setPrintError('Calibration settings are unavailable. Retry settings before printing.'); return }
     if (preflightStatus !== 'checked') { setPrintError(preflightStatus === 'checking' ? 'Wait for rendered-output verification to finish.' : 'Retry rendered-output verification before printing.'); return }
     const eligibilityError = outputEligibilityError(outputSlots.flatMap((product, index) => product ? [{ product, slot: index + 1 }] : []), 'Sheet printing')
@@ -526,9 +536,9 @@ export default function SheetBuilder({ initialProducts, onBack, backLabel = 'Pro
   }, [displaySignature])
 
   function repeatLastSheet(): void {
-    const restored = lastSheetIds.slice(0, PLS_780.labelsPerSheet).map((id) => id ? allProducts.find((product) => product.id === id) ?? null : null)
+    const restored = lastSheetIds.slice(0, PLS_780.labelsPerSheet).map((id) => findLabel(id))
     if (!restored.some(Boolean)) {
-      setPrintError('The previous sheet’s products are no longer available.')
+      setPrintError('The previous sheet’s labels are no longer available.')
       return
     }
     const next = Array.from({ length: PLS_780.labelsPerSheet }, () => ({ product: null as Product | null }))
@@ -595,13 +605,13 @@ export default function SheetBuilder({ initialProducts, onBack, backLabel = 'Pro
           </div>
         )}
         <div style={{ marginLeft: 'auto', display: 'flex', gap: 8 }}>
-          <button ref={printTriggerRef} onClick={() => { activeReviewTriggerRef.current = printTriggerRef.current; setReviewAction('print'); setReviewOpen(true) }} disabled={printing || !readyToPrint || preflightStatus !== 'checked' || !calibrationKnown} className="btn-green btn-sm" title={!readyToPrint ? 'Assign at least one product before printing' : !calibrationKnown ? 'Load calibration settings before output' : preflightStatus === 'checking' ? 'Checking rendered output' : preflightStatus === 'unavailable' ? 'Retry output verification first' : 'Review physical print setup'}>
+          <button ref={printTriggerRef} onClick={() => { activeReviewTriggerRef.current = printTriggerRef.current; setReviewAction('print'); setReviewOpen(true) }} disabled={printing || !readyToPrint || preflightStatus !== 'checked' || !calibrationKnown} className="btn-green btn-sm" title={!readyToPrint ? 'Assign at least one label before printing' : !calibrationKnown ? 'Load calibration settings before output' : preflightStatus === 'checking' ? 'Checking rendered output' : preflightStatus === 'unavailable' ? 'Retry output verification first' : 'Review physical print setup'}>
             <Printer size={13} /> Review & Print
           </button>
-          <button onClick={() => rollPrintProduct && setRollProduct(rollPrintProduct)} disabled={!rollPrintProduct} className="btn-outline btn-sm" title={rollPrintProduct ? `Print ${rollPrintProduct.name || 'this label'} to a roll printer` : 'Assign a product before printing a roll label'}>
+          <button onClick={() => rollPrintProduct && setRollProduct(rollPrintProduct)} disabled={!rollPrintProduct} className="btn-outline btn-sm" title={rollPrintProduct ? `Print ${rollPrintProduct.name || 'this label'} to a roll printer` : 'Assign a label before printing a roll label'}>
             <Sticker size={13} /> Print Roll
           </button>
-          <button ref={exportTriggerRef} onClick={() => { activeReviewTriggerRef.current = exportTriggerRef.current; setReviewAction('export'); setReviewOpen(true) }} disabled={exporting || !readyToPrint || preflightStatus !== 'checked' || !calibrationKnown} className="btn-outline btn-sm" title={!readyToPrint ? 'Assign at least one product before exporting' : !calibrationKnown ? 'Load calibration settings before output' : preflightStatus === 'checking' ? 'Checking rendered output' : preflightStatus === 'unavailable' ? 'Retry output verification first' : 'Review setup before exporting'}>
+          <button ref={exportTriggerRef} onClick={() => { activeReviewTriggerRef.current = exportTriggerRef.current; setReviewAction('export'); setReviewOpen(true) }} disabled={exporting || !readyToPrint || preflightStatus !== 'checked' || !calibrationKnown} className="btn-outline btn-sm" title={!readyToPrint ? 'Assign at least one label before exporting' : !calibrationKnown ? 'Load calibration settings before output' : preflightStatus === 'checking' ? 'Checking rendered output' : preflightStatus === 'unavailable' ? 'Retry output verification first' : 'Review setup before exporting'}>
             <FileText size={13} /> Export PDF
           </button>
         </div>
@@ -715,7 +725,7 @@ export default function SheetBuilder({ initialProducts, onBack, backLabel = 'Pro
                   className={mode === 'fill' ? 'btn-primary btn-sm' : 'btn-outline btn-sm'}
                   style={{ flex: 1 }}
                 >
-                  Fill all with one product
+                  Fill all with one label
                 </button>
                 <button
                   onClick={() => setMode('manual')}
@@ -731,17 +741,15 @@ export default function SheetBuilder({ initialProducts, onBack, backLabel = 'Pro
             {mode === 'fill' && (
               <div className="card" style={{ padding: 16, display: 'flex', flexDirection: 'column', gap: 14 }}>
                 <div>
-                  <label className="label-text" htmlFor="sheet-fill-product">Product</label>
+                  <label className="label-text" htmlFor="sheet-fill-product">Label</label>
                   <select
                     id="sheet-fill-product"
                     className="input"
                     value={fillProduct?.id ?? ''}
-                    onChange={(e) => setFillProduct(allProducts.find((p) => p.id === e.target.value) ?? null)}
+                    onChange={(e) => setFillProduct(findLabel(e.target.value))}
                   >
-                    <option value="">— Select a product —</option>
-                    {allProducts.map((p) => (
-                      <option key={p.id} value={p.id}>{p.name} — {p.price}</option>
-                    ))}
+                    <option value="">— Select a blank design or product —</option>
+                    <LabelOptions blankLabels={blankLabels} products={allProducts} showPrice />
                   </select>
                 </div>
 
@@ -798,17 +806,15 @@ export default function SheetBuilder({ initialProducts, onBack, backLabel = 'Pro
                         #{i + 1}
                       </span>
                       <select
-                        aria-label={`Product assigned to slot ${i + 1}`}
+                        aria-label={`Label assigned to slot ${i + 1}`}
                         className="input"
                         style={{ fontSize: 12, padding: '6px 10px' }}
                         value={slot.product?.id ?? ''}
                         onFocus={() => setActiveSlot(i)}
-                        onChange={(e) => setSlotProduct(i, allProducts.find((p) => p.id === e.target.value) ?? null)}
+                        onChange={(e) => setSlotProduct(i, findLabel(e.target.value))}
                       >
                         <option value="">— empty —</option>
-                        {allProducts.map((p) => (
-                          <option key={p.id} value={p.id}>{p.name}</option>
-                        ))}
+                        <LabelOptions blankLabels={blankLabels} products={allProducts} />
                       </select>
                     </div>
                   ))}
@@ -895,6 +901,27 @@ export default function SheetBuilder({ initialProducts, onBack, backLabel = 'Pro
   )
 }
 
+function LabelOptions({ blankLabels, products, showPrice = false }: {
+  blankLabels: Product[]
+  products: Product[]
+  showPrice?: boolean
+}): JSX.Element {
+  return (
+    <>
+      {blankLabels.length > 0 && (
+        <optgroup label="Blank label designs">
+          {blankLabels.map((label) => <option key={label.id} value={label.id}>{label.name}</option>)}
+        </optgroup>
+      )}
+      {products.length > 0 && (
+        <optgroup label="Your products">
+          {products.map((p) => <option key={p.id} value={p.id}>{showPrice ? `${p.name} — ${p.price}` : p.name}</option>)}
+        </optgroup>
+      )}
+    </>
+  )
+}
+
 function SheetSlotPreview({
   index, product, offsetXIn, offsetYIn, isActive, onClick,
 }: {
@@ -918,6 +945,25 @@ function SheetSlotPreview({
     return () => { alive = false }
   }, [designId, product?.updatedAt])
 
+  // Imported artwork can be landscape, which prints unrotated.
+  const artworkId = product?.templateId.startsWith('custom-') ? product.templateId : null
+  const [artworkAspect, setArtworkAspect] = useState<number | null>(null)
+  useEffect(() => {
+    let alive = true
+    setArtworkAspect(null)
+    if (artworkId) {
+      window.api.file.getTemplatePNG(artworkId).then((result) => {
+        if (!alive || !result.ok || !result.data) return
+        const image = new Image()
+        image.onload = () => {
+          if (alive && image.naturalWidth && image.naturalHeight) setArtworkAspect(image.naturalWidth / image.naturalHeight)
+        }
+        image.src = result.data
+      })
+    }
+    return () => { alive = false }
+  }, [artworkId])
+
   // Built-in stock templates retain their existing fit; authored designs use
   // the same point-based placement as the printed PDF.
   const bounds = getSlotBoundsIn(index + 1, offsetXIn, offsetYIn)
@@ -929,7 +975,7 @@ function SheetSlotPreview({
   const slotHeight = (bounds.heightIn / pageHeight) * 100
   const SLOT_ASPECT = bounds.widthIn / bounds.heightIn
   const template = product ? getLabelTemplate(product.templateId) : null
-  const isInfoLayout = template?.layout === 'info'
+  const isLandscape = template?.layout === 'info' || (artworkAspect !== null && artworkAspect >= 1)
   const placement = designId && canvas
     ? designSheetPlacement(canvas.width, canvas.height, bounds.widthIn * 72, bounds.heightIn * 72)
     : null
@@ -966,10 +1012,10 @@ function SheetSlotPreview({
         >
           <div
             style={{
-              width: placement ? `${placement.width / (bounds.widthIn * 72) * 100}%` : isInfoLayout ? '100%' : 'auto',
-              height: placement ? `${placement.height / (bounds.heightIn * 72) * 100}%` : isInfoLayout ? 'auto' : `${SLOT_ASPECT * 100}%`,
-              aspectRatio: canvas && designId ? `${canvas.width} / ${canvas.height}` : isInfoLayout ? `${template?.width ?? 289} / ${template?.height ?? 181}` : '181 / 289',
-              transform: designId || isInfoLayout ? 'none' : 'rotate(-90deg)',
+              width: placement ? `${placement.width / (bounds.widthIn * 72) * 100}%` : isLandscape ? '100%' : 'auto',
+              height: placement ? `${placement.height / (bounds.heightIn * 72) * 100}%` : isLandscape ? 'auto' : `${SLOT_ASPECT * 100}%`,
+              aspectRatio: canvas && designId ? `${canvas.width} / ${canvas.height}` : artworkAspect !== null ? `${artworkAspect}` : isLandscape ? `${template?.width ?? 289} / ${template?.height ?? 181}` : '181 / 289',
+              transform: designId || isLandscape ? 'none' : 'rotate(-90deg)',
               visibility: designId && !placement ? 'hidden' : 'visible',
               transformOrigin: 'center',
               flexShrink: 0,
